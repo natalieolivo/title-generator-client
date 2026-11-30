@@ -8,11 +8,17 @@ export const maxDuration = 60;
 // Each request makes two paid calls (generate, then score).
 const CALLS_PER_REQUEST = 2;
 const SCORING_TIMEOUT_MS = 20_000;
+// Time reserved to send the response before the platform kills the function.
+const RESPONSE_MARGIN_MS = 5_000;
+// A scoring call is billed even if it times out, so don't start one that has
+// little chance of finishing.
+const MIN_SCORING_MS = 5_000;
 
 const MAX_SUBJECT_LENGTH = 200;
 const MAX_COUNT = 6;
 
 export async function POST(request: NextRequest) {
+  const deadline = Date.now() + maxDuration * 1000 - RESPONSE_MARGIN_MS;
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   if (!checkRateLimit(ip, CALLS_PER_REQUEST).allowed) {
@@ -72,13 +78,17 @@ export async function POST(request: NextRequest) {
     let scored: { title: string; total: number; rank: number; rationale: string }[] | null = null;
     try {
       if (request.signal.aborted) throw new Error("Client disconnected");
+      const timeoutMs = Math.min(SCORING_TIMEOUT_MS, deadline - Date.now());
+      if (timeoutMs < MIN_SCORING_MS) {
+        throw new Error("Not enough time left to score");
+      }
       // scoreTitles takes no AbortSignal, so a timeout only stops us waiting;
       // the underlying call still runs to completion.
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error("Scoring timed out")),
-          SCORING_TIMEOUT_MS,
+          timeoutMs,
         );
       });
       const results = await Promise.race([

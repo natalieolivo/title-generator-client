@@ -11,6 +11,7 @@ import {
   Stack,
   Text,
   TextInput,
+  VisuallyHidden,
 } from "@mantine/core";
 import classes from "../theme.module.css";
 
@@ -133,11 +134,15 @@ export default function TitleGeneratorForm() {
                       size="lg"
                       variant="filled"
                       color={scoreColor(score.total)}
-                      aria-label={`Rank ${score.rank} of ${results.length}, SEO score ${score.total} out of 100`}
+                      aria-hidden="true"
                       style={{ alignSelf: "flex-start" }}
                     >
                       #{score.rank} · SEO {score.total}/100
                     </Badge>
+                    <VisuallyHidden>
+                      Rank {score.rank} of {results.length}, SEO score{" "}
+                      {score.total} out of 100
+                    </VisuallyHidden>
                     <Text size="sm" c="gray.7">
                       {score.rationale}
                     </Text>

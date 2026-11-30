@@ -204,6 +204,87 @@ describe("POST /api/generate-titles scoring degradation", () => {
     expect(await res.json()).toEqual({ titles: [{ title: "A" }] });
   });
 
+  const after = <T,>(ms: number, value: T) =>
+    new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+
+  async function expectSettlesAt(pending: Promise<Response>, ms: number) {
+    let settled = false;
+    pending.then(() => (settled = true));
+    await jest.advanceTimersByTimeAsync(ms - 1);
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    return pending;
+  }
+
+  it.each([
+    // [generation time, expected scoring window]
+    [35_000, 20_000],
+    [45_000, 10_000],
+    [50_000, 5_000],
+  ])(
+    "after %ims of generation, stops waiting for scoring %ims later",
+    async (generationMs, windowMs) => {
+      jest.useFakeTimers();
+      mockGenerate.mockImplementation(() => after(generationMs, ["A"]));
+      mockScore.mockReturnValue(new Promise(() => {}));
+
+      const res = await expectSettlesAt(
+        POST(makeRequest({ subject: "x" })),
+        generationMs + windowMs,
+      );
+
+      expect(mockScore).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ titles: [{ title: "A" }] });
+    },
+  );
+
+  it("keeps scores that arrive within a shortened window", async () => {
+    jest.useFakeTimers();
+    mockGenerate.mockImplementation(() => after(45_000, ["A"]));
+    mockScore.mockImplementation(() => after(9_999, scored(["A"])));
+
+    const pending = POST(makeRequest({ subject: "x" }));
+    await jest.advanceTimersByTimeAsync(54_999);
+    const body = await (await pending).json();
+
+    expect(body.titles[0].score).toEqual({ total: 90, rank: 1, rationale: "why A" });
+  });
+
+  it.each([50_001, 55_000, 59_000])(
+    "skips scoring and returns the titles after %ims of generation",
+    async (generationMs) => {
+      jest.useFakeTimers();
+      mockGenerate.mockImplementation(() => after(generationMs, ["A"]));
+
+      const res = await expectSettlesAt(
+        POST(makeRequest({ subject: "x" })),
+        generationMs,
+      );
+
+      expect(mockScore).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ titles: [{ title: "A" }] });
+      expect(errorSpy).toHaveBeenCalledWith(
+        "scoreTitles failed:",
+        "Not enough time left to score",
+      );
+    },
+  );
+
+  it("counts time spent before generation against the budget", async () => {
+    jest.useFakeTimers();
+    const request = makeRequest({ subject: "x" });
+    jest.spyOn(request, "json").mockImplementation(() => after(10_000, { subject: "x" }));
+    mockGenerate.mockImplementation(() => after(40_001, ["A"]));
+
+    const res = await expectSettlesAt(POST(request), 50_001);
+
+    expect(mockScore).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+  });
+
   it("clears the timeout when scoring finishes in time", async () => {
     jest.useFakeTimers();
     mockGenerate.mockResolvedValue(["A"]);
