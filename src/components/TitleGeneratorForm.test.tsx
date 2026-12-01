@@ -25,6 +25,17 @@ async function fillAndSubmit(
   await user.click(screen.getByRole("button", { name: /generate titles/i }));
 }
 
+// textContent of an element minus anything hidden from assistive technology.
+function exposedText(element: Element) {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove());
+  return copy.textContent;
+}
+
+function cardFor(title: string) {
+  return screen.getByText(title).closest(".mantine-Paper-root")!;
+}
+
 const originalFetch = global.fetch;
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
@@ -132,12 +143,12 @@ describe("TitleGeneratorForm", () => {
       expect(screen.getByText("#2 · SEO 60/100")).toBeInTheDocument();
       expect(screen.getByText("#3 · SEO 30/100")).toBeInTheDocument();
       expect(screen.getByText("Clear and keyword rich")).toBeInTheDocument();
-      expect(
-        screen.getByLabelText("Rank 1 of 3, SEO score 88 out of 100"),
-      ).toBeInTheDocument();
+      expect(exposedText(cardFor("Best"))).toContain("Rank 1 of 3, SEO score 88 out of 100");
+      expect(exposedText(cardFor("Okay"))).toContain("Rank 2 of 3, SEO score 60 out of 100");
+      expect(exposedText(cardFor("Weak"))).toContain("Rank 3 of 3, SEO score 30 out of 100");
     });
 
-    it("renders a badge element carrying the score label", async () => {
+    it("hides the visual badge from assistive tech and exposes a spoken sentence instead", async () => {
       fetchMock.mockReturnValue(
         jsonResponse({ titles: [{ title: "T", score: { total: 80, rank: 1, rationale: "r" } }] }),
       );
@@ -145,8 +156,37 @@ describe("TitleGeneratorForm", () => {
       renderWithMantine(<TitleGeneratorForm />);
       await fillAndSubmit(user);
 
-      const badge = await screen.findByText("#1 · SEO 80/100");
-      expect(badge.closest(".mantine-Badge-root")).toBeInTheDocument();
+      const badge = (await screen.findByText("#1 · SEO 80/100")).closest(".mantine-Badge-root");
+      expect(badge).toHaveAttribute("aria-hidden", "true");
+      expect(badge).not.toHaveAttribute("aria-label");
+
+      const spoken = screen.getByText("Rank 1 of 1, SEO score 80 out of 100");
+      expect(spoken).toHaveClass("mantine-VisuallyHidden-root");
+      expect(spoken.closest('[aria-hidden="true"]')).toBeNull();
+      expect(badge).not.toContainElement(spoken);
+      expect(exposedText(cardFor("T"))).toBe("Rank 1 of 1, SEO score 80 out of 100rTCopy");
+    });
+
+    it("adds no tab stops, so Tab moves straight between the Copy buttons", async () => {
+      fetchMock.mockReturnValue(
+        jsonResponse({
+          titles: [
+            { title: "One", score: { total: 80, rank: 1, rationale: "r" } },
+            { title: "Two", score: { total: 70, rank: 2, rationale: "r" } },
+          ],
+        }),
+      );
+      const user = userEvent.setup();
+      renderWithMantine(<TitleGeneratorForm />);
+      await fillAndSubmit(user);
+      await screen.findByText("One");
+
+      const [first, second] = screen.getAllByRole("button", { name: "Copy" });
+      screen.getByRole("button", { name: /generate titles/i }).focus();
+      await user.tab();
+      expect(first).toHaveFocus();
+      await user.tab();
+      expect(second).toHaveFocus();
     });
 
     it("renders unscored titles without any badge", async () => {
@@ -157,7 +197,7 @@ describe("TitleGeneratorForm", () => {
 
       expect(await screen.findByText("Plain")).toBeInTheDocument();
       expect(screen.queryByText(/SEO/)).not.toBeInTheDocument();
-      expect(screen.queryByLabelText(/^Rank/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/rank/i)).not.toBeInTheDocument();
     });
 
     it("shows badges only on the titles that have a score", async () => {
@@ -174,7 +214,10 @@ describe("TitleGeneratorForm", () => {
       await fillAndSubmit(user);
 
       await screen.findByText("Unscored");
-      expect(screen.getAllByText(/SEO/)).toHaveLength(1);
+      expect(screen.getAllByText(/^#\d+ · SEO/)).toHaveLength(1);
+      expect(screen.getAllByText(/^Rank \d+ of 2, SEO score/)).toHaveLength(1);
+      expect(exposedText(cardFor("Scored"))).toContain("Rank 1 of 2, SEO score 80 out of 100");
+      expect(exposedText(cardFor("Unscored"))).toBe("UnscoredCopy");
     });
   });
 

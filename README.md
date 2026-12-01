@@ -53,6 +53,9 @@ i.e. 3 requests/minute per IP. It's best-effort only (resets on cold start,
 not shared across concurrent serverless instances) — sufficient for a
 portfolio demo, not meant to withstand a determined abuser.
 
+Both units are charged up front, so they still count when the request fails
+validation or generation, or when scoring is skipped.
+
 ## API: `POST /api/generate-titles`
 
 Request: `{ subject: string, count?: number, tone?: string }`.
@@ -68,9 +71,14 @@ Response (200):
 ```
 
 `titles` is an array of objects, not strings. `score` (`total` 0-100, `rank`
-1 = best) is optional: if scoring fails or takes longer than 20 seconds, the
-titles are returned without it. Scores are model estimates, not real search
-data. The route has `maxDuration = 60`.
+1 = best) is optional. Scores are model estimates, not real search data.
+
+The route has `maxDuration = 60` and keeps 5 seconds of that in reserve.
+Scoring gets whatever remains, up to 20 seconds, and is skipped if less than 5
+seconds remain. If scoring is skipped, fails or times out, the titles are
+returned without scores. A timed-out scoring call is not cancelled, so it is
+still billed. Title generation has no timeout of its own, so a request whose
+generation runs past 60 seconds fails.
 
 ## Deployment
 
